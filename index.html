@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>반정적 관찰의 방 (Semi-Static Observation Room)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="room-surfaces.js"></script>
+  <script src="chiffon.js"></script>
+  <script src="telescope-studio.js"></script>
+  <script src="telescope.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #121518;
+      font-family: 'Noto Sans KR', 'Inter', sans-serif;
+    }
+    #canvas-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+    }
+    #canvas-container::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(8,10,12,0.55) 100%);
+    }
+    canvas {
+      touch-action: none;
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    .glass-panel {
+      background: rgba(18, 22, 26, 0.76);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .preset-btn {
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .preset-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      transform: translateY(-1px);
+    }
+    .preset-btn.active {
+      background: rgba(212, 184, 128, 0.22);
+      border-color: rgba(212, 184, 128, 0.65);
+      color: #f3dfb6;
+    }
+    #curtain-key {
+      position: fixed; z-index: 30; pointer-events: auto; cursor: pointer;
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 10px 6px 6px; border-radius: 10px;
+      background: rgba(18, 22, 26, 0.78);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255,255,255,0.16);
+      color: #ece7dc; font-size: 12px; font-weight: 500;
+      opacity: 0; transform: translate(14px, -50%) scale(0.96);
+      transition: opacity 0.18s, transform 0.18s;
+      visibility: hidden;
+    }
+    #curtain-key.show { opacity: 1; visibility: visible; transform: translate(14px, -50%) scale(1); }
+    #curtain-key kbd {
+      min-width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 6px; background: #ece7dc; color: #1b1f23;
+      font: 700 12px/1 'Inter', sans-serif; box-shadow: 0 2px 0 rgba(0,0,0,0.35);
+    }
+    .panel-toggle {
+      width: 26px; height: 26px; flex: none;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 8px; border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.05); color: #d6d3cd;
+      font-size: 14px; line-height: 1; cursor: pointer;
+      transition: background 0.2s;
+    }
+    .panel-toggle:hover { background: rgba(255,255,255,0.14); }
+    .panel-body {
+      display: grid; grid-template-rows: 1fr;
+      transition: grid-template-rows 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s;
+    }
+    .panel-body > div { overflow: hidden; min-height: 0; }
+    .collapsed .panel-body { grid-template-rows: 0fr; opacity: 0; }
+    .collapsed .hide-when-collapsed { display: none; }
+    .glass-panel.collapsed { padding-top: 10px !important; padding-bottom: 10px !important; }
+    .glass-panel.collapsed { width: fit-content; margin-left: auto; }
+    #info-panel.collapsed { margin-left: 0; }
+    .collapsed .panel-body { display: none; }
+    @media (max-width: 48.5rem) and (max-height: 48rem) {
+      #top-panels {
+        max-height: calc(100% - 2rem);
+        overflow-y: auto;
+        z-index: 21;
+      }
+    }
+    input[type="range"] {
+      accent-color: #d4b880;
+    }
+    .touch-guide { display: none; }
+    @media (pointer: coarse) {
+      #navigation-guide .desktop-guide { display: none; }
+      #navigation-guide .touch-guide { display: block; }
+      #curtain-key, #curtain-key.show {
+        left: 50% !important; top: auto !important; bottom: 4rem;
+        transform: translateX(-50%); padding: .55rem 1rem;
+      }
+      #curtain-key kbd { display: none; }
+    }
+    #scope-panel {
+      position:fixed; bottom:max(12px,env(safe-area-inset-bottom)); left:50%;
+      transform:translateX(-50%); z-index:22; width:min(380px,94vw); padding:12px 16px;
+      font-size:12px; border-radius:16px;
+    }
+    #scope-panel header {display:flex;gap:12px;align-items:center;margin-bottom:6px}
+    #scope-panel strong {margin-right:auto;font-size:14px}
+    #scope-panel button {padding:4px 8px;border-radius:8px;background:#ffffff12}
+    #scope-panel button:hover {background:#ffffff28}
+    #scope-panel label {display:grid;align-items:center;grid-template-columns:66px 1fr 58px;gap:8px}
+    #scope-panel input {width:100%;min-width:0;height:28px;cursor:pointer}
+    #scope-panel output {text-align:right;font-variant-numeric:tabular-nums;color:#f4d899}
+    #scope-panel p {color:#d6d4ce;margin-top:4px;font-size:11px}
+    body.adjusting-scope :is(#navigation-guide,#object-tooltip,#curtain-key) {display:none}
+    @media(max-height:530px) {
+      #scope-panel {padding:6px 12px}
+      #scope-panel p {display:none}
+      #scope-panel label {height:22px}
+    }
+  </style>
+</head>
+<body class="text-stone-100 antialiased">
+
+  <!-- 3D Viewport Container -->
+  <div id="canvas-container"></div>
+  <section id="scope-panel" aria-label="망원경 높이 조절" class="glass-panel" hidden>
+    <header>
+      <strong>황동 망원경</strong>
+      <button id="scope-detail">나사 확대</button>
+      <button id="scope-reset">초기화</button>
+      <button id="scope-close" aria-label="망원경 조절 닫기">✕</button>
+    </header>
+    <label>받침대 나사<input id="scope-post" type="range" min="-6" max="50" value="0"><output for="scope-post">0 mm</output></label>
+    <label>삼각대 다리<input id="scope-legs" type="range" min="-24" max="15" value="0"><output for="scope-legs">0 cm</output></label>
+    <p id="scope-note">망원경을 불러오는 중입니다.</p>
+  </section>
+
+  <div id="top-panels" class="fixed inset-x-4 top-4 z-20 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+    <!-- Project Header & Status -->
+    <div id="info-panel" class="glass-panel w-full max-w-md rounded-2xl p-4 sm:p-5 pointer-events-auto">
+      <div class="flex items-center justify-between gap-3 mb-2 hide-when-collapsed">
+        <span class="px-2.5 py-0.5 text-[11px] font-semibold tracking-wider uppercase rounded-full bg-amber-200/15 text-amber-200 border border-amber-200/30">
+          6-DoF Virtual Space
+        </span>
+        <span class="flex items-center gap-1.5 text-xs text-emerald-300 font-medium">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          실시간 렌더링 중
+        </span>
+      </div>
+      <div class="flex items-center justify-between gap-3">
+        <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+          반정적 관찰의 방 <span class="text-xs sm:text-sm font-normal text-stone-400 block sm:inline hide-when-collapsed">Semi-Static Observation Room</span>
+        </h1>
+        <button class="panel-toggle" data-target="info-panel" aria-expanded="true" title="최소화 / 최대화">–</button>
+      </div>
+      <div class="panel-body"><div>
+      <p class="text-xs text-stone-300 mt-1.5 leading-relaxed">
+        광물 일곱 점을 전시하고 있습니다. 시점 패널에서 광물 배치를 켜면 표본을 옮길 수 있습니다. 왼쪽 창의 반투명 커튼만 바람에 흔들립니다. 각 표본에 마우스를 올리면 설명을 볼 수 있고, 남정석과 아이언 로즈는 클릭하면 확대됩니다. 망원경을 선택하면 나사와 삼각대 높이를 조절할 수 있습니다.
+      </p>
+
+      <!-- Physics Constraint Status Bar -->
+      <div class="mt-3 pt-3 border-t border-white/10 grid grid-cols-3 gap-2 text-[11px]">
+        <div class="bg-white/5 rounded-xl px-3 py-2 border border-white/5">
+          <div class="text-stone-400">빈티지 황동 망원경</div>
+          <div class="text-stone-100 font-semibold mt-0.5 flex items-center gap-1.5">
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-sky-400"></span>
+            <span id="scope-status">불러오는 중</span>
+          </div>
+        </div>
+        <div class="bg-white/5 rounded-xl px-3 py-2 border border-white/5">
+          <div class="text-stone-400">좌측 창문 쉬어 커튼</div>
+          <div id="curtain-status-text" class="text-amber-200 font-semibold mt-0.5 flex items-center gap-1.5">
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping"></span>
+            미세 풍속 활성 (1.00x)
+          </div>
+        </div>
+        <div class="bg-white/5 rounded-xl px-3 py-2 border border-white/5">
+          <div class="text-stone-400">광물 표본</div>
+          <div id="mineral-status-text" class="text-stone-100 font-semibold mt-0.5 flex items-center gap-1.5">
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-stone-500"></span>
+            불러오는 중…
+          </div>
+        </div>
+      </div>
+      </div></div>
+    </div>
+
+    <!-- Camera Presets & Curtain Breeze Control -->
+    <div id="preset-panel" class="glass-panel ml-auto w-64 max-w-full rounded-2xl p-4 sm:w-72 pointer-events-auto">
+      <div class="text-xs font-semibold uppercase tracking-wider text-stone-400 flex items-center justify-between gap-2">
+        <span>시점 프리셋 (Camera Views)</span>
+        <button class="panel-toggle" data-target="preset-panel" aria-expanded="true" title="최소화 / 최대화">–</button>
+      </div>
+      <div class="panel-body"><div>
+      <div class="grid grid-cols-2 gap-2 mt-2.5">
+        <button data-preset="default" class="preset-btn active text-xs py-2 px-3 rounded-xl border border-white/10 bg-white/5 text-left font-medium">
+          기본 시점
+          <span class="block text-[10px] text-stone-400 font-normal">Default View</span>
+        </button>
+        <button data-preset="telescope" class="preset-btn text-xs py-2 px-3 rounded-xl border border-white/10 bg-white/5 text-left font-medium">
+          망원경 확대
+          <span class="block text-[10px] text-stone-400 font-normal">Telescope Close-up</span>
+        </button>
+        <button data-preset="curtain" class="preset-btn text-xs py-2 px-3 rounded-xl border border-white/10 bg-white/5 text-left font-medium">
+          창문 & 커튼
+          <span class="block text-[10px] text-stone-400 font-normal">Window & Curtain</span>
+        </button>
+        <button data-preset="wide" class="preset-btn text-xs py-2 px-3 rounded-xl border border-white/10 bg-white/5 text-left font-medium">
+          공간 전체
+          <span class="block text-[10px] text-stone-400 font-normal">Wide Room View</span>
+        </button>
+        <button data-preset="mineral" class="preset-btn text-xs py-2 px-3 rounded-xl border border-white/10 bg-white/5 text-left font-medium">
+          남정석 표본 관찰
+          <span class="block text-[10px] text-stone-400 font-normal">Kyanite</span>
+        </button>
+        <button data-preset="rose" class="preset-btn text-xs py-2 px-3 rounded-xl border border-white/10 bg-white/5 text-left font-medium">
+          아이언 로즈 관찰
+          <span class="block text-[10px] text-stone-400 font-normal">Iron Rose</span>
+        </button>
+      </div>
+
+      <div class="mt-3 border-t border-white/10 pt-3 text-xs">
+        <label><input type="checkbox" id="edit-minerals"> 광물 배치</label>
+        <div id="placement-controls" hidden class="mt-2">
+          <p>표본을 바닥 위로 드래그하거나 아래에서 위치를 조절하세요.</p>
+          <select id="specimen-select" aria-label="이동할 광물" class="my-2 bg-stone-800 rounded p-1"></select>
+          <label class="block">좌우 <input type="range" id="move-x" step="0.01" class="w-full"></label>
+          <label class="block">앞뒤 <input type="range" id="move-z" step="0.01" class="w-full"></label>
+          <p id="layout-note" class="mt-1 text-stone-400">배치는 이 브라우저에 저장됩니다.</p>
+        </div>
+      </div>
+
+      <!-- Curtain Wind Intensity Slider -->
+      <div class="mt-4 pt-3 border-t border-white/10">
+        <div class="flex items-center justify-between text-xs mb-1.5">
+          <span class="text-stone-300 font-medium">커튼 미세 풍속 조절</span>
+          <span id="wind-value-label" class="text-amber-200 font-mono text-[11px]">1.00x (기본)</span>
+        </div>
+        <input id="wind-slider" type="range" min="0" max="2" step="0.05" value="1" class="w-full h-1.5 bg-stone-700 rounded-lg cursor-pointer" />
+        <div class="flex justify-between text-[10px] text-stone-400 mt-1">
+          <span>정지 (0.0x)</span>
+          <span>기본 (1.0x)</span>
+          <span>강함 (2.0x)</span>
+        </div>
+      </div>
+      </div></div>
+    </div>
+  </div>
+
+  <button id="curtain-key" type="button"><kbd>F</kbd><span id="curtain-key-label">커튼 치기</span></button>
+
+  <!-- Bottom Left: Object Hover Tooltip / Inspector -->
+  <div id="object-tooltip" class="fixed bottom-20 sm:bottom-6 left-4 z-20 max-w-xs pointer-events-none opacity-0 transition-opacity duration-200">
+    <div class="glass-panel rounded-xl px-4 py-3 border-l-4 border-l-amber-300">
+      <div id="tooltip-title" class="text-sm font-bold text-white">오브젝트 이름</div>
+      <div id="tooltip-subtitle" class="text-[11px] text-amber-200/90 font-medium mt-0.5">상태</div>
+      <p id="tooltip-desc" class="text-xs text-stone-300 mt-1 leading-snug">설명</p>
+    </div>
+  </div>
+
+  <!-- Bottom Right / Center: 6-DoF Navigation Guide -->
+  <div id="navigation-guide" class="fixed bottom-4 right-4 z-20 pointer-events-auto">
+    <div class="glass-panel rounded-2xl px-4 py-3 text-xs text-stone-300 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+      <span class="touch-guide">한 손가락으로 회전 · 두 손가락으로 이동 및 확대</span>
+      <div class="desktop-guide flex items-center gap-1.5">
+        <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono text-[11px]">좌클릭 드래그</span>
+        <span>시점 회전 (Orbit)</span>
+      </div>
+      <div class="desktop-guide flex items-center gap-1.5">
+        <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono text-[11px]">우클릭 드래그</span>
+        <span>수평·수직 패닝 (Pan)</span>
+      </div>
+      <div class="desktop-guide flex items-center gap-1.5">
+        <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono text-[11px]">스크롤</span>
+        <span>줌 (Zoom)</span>
+      </div>
+      <div class="desktop-guide flex items-center gap-1.5">
+        <span class="px-1.5 py-0.5 rounded bg-white/10 text-white font-mono text-[11px]">WASD / 방향키 / QE</span>
+        <span>6-DoF 실내 보행</span>
+      </div>
+    </div>
+  </div>
+  <script>
+    // =========================================================================
+    // 1. SCENE, CAMERA & RENDERER INITIALIZATION
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x111519);
+
+    // Room Dimensions (Width: 11m, Height: 6.2m, Depth: 9.5m)
+    const ROOM = {
+      width: 7.4,
+      height: 6.2,
+      depth: 9.5
+    };
+
+    const camera = new THREE.PerspectiveCamera(
+      40,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      60
+    );
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+    container.appendChild(renderer.domElement);
+
+    // =========================================================================
+    // 2. Surface finishes
+    // =========================================================================
+    const textileFiltering = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+
+    const wallMaterial = makeWallpaper(ROOM, textileFiltering);
+    const contactShadowMaterial = makeContactShadowMaterial();
+    const roomGroup = new THREE.Group();
+    scene.add(roomGroup);
+
+    const floorMesh = makeTileCarpet(ROOM, textileFiltering);
+    roomGroup.add(floorMesh);
+
+    // 3.2 Ceiling, Left Wall, Right Wall, Front Wall
+    const ceilingMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROOM.width, ROOM.depth),
+      new THREE.MeshStandardMaterial({ color: 0x7f877d, roughness: 0.95 })
+    );
+    ceilingMesh.rotation.x = Math.PI / 2;
+    ceilingMesh.position.y = ROOM.height;
+    roomGroup.add(ceilingMesh);
+
+    const leftWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROOM.depth, ROOM.height),
+      wallMaterial
+    );
+    leftWall.rotation.y = Math.PI / 2;
+    leftWall.position.set(-ROOM.width / 2, ROOM.height / 2, 0);
+    leftWall.receiveShadow = true;
+    roomGroup.add(leftWall);
+
+    const rightWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROOM.depth, ROOM.height),
+      wallMaterial
+    );
+    rightWall.rotation.y = -Math.PI / 2;
+    rightWall.position.set(ROOM.width / 2, ROOM.height / 2, 0);
+    rightWall.receiveShadow = true;
+    roomGroup.add(rightWall);
+
+    const frontWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROOM.width, ROOM.height),
+      wallMaterial
+    );
+    frontWall.rotation.y = Math.PI;
+    frontWall.position.set(0, ROOM.height / 2, ROOM.depth / 2);
+    roomGroup.add(frontWall);
+
+    // 3.3 Back Wall with Two Recessed Window Cutouts
+    // Window coordinates on back wall (z = -ROOM.depth / 2 = -4.75):
+    // Left window center X = 0.62, Right window center X = 1.92
+    // Window width = 0.92, Window bottom Y = 2.05, Window top Y = 4.65 (height = 2.60)
+    const backWallZ = -ROOM.depth / 2;
+    const backWallShape = new THREE.Shape();
+    backWallShape.moveTo(-ROOM.width / 2, 0);
+    backWallShape.lineTo(ROOM.width / 2, 0);
+    backWallShape.lineTo(ROOM.width / 2, ROOM.height);
+    backWallShape.lineTo(-ROOM.width / 2, ROOM.height);
+    backWallShape.closePath();
+
+    const winSpecs = [
+      { cx: 0.62, cy: 3.35, w: 0.92, h: 2.60 },
+      { cx: 1.92, cy: 3.35, w: 0.92, h: 2.60 }
+    ];
+
+    winSpecs.forEach(w => {
+      const hole = new THREE.Path();
+      hole.moveTo(w.cx - w.w / 2, w.cy - w.h / 2);
+      hole.lineTo(w.cx + w.w / 2, w.cy - w.h / 2);
+      hole.lineTo(w.cx + w.w / 2, w.cy + w.h / 2);
+      hole.lineTo(w.cx - w.w / 2, w.cy + w.h / 2);
+      hole.closePath();
+      backWallShape.holes.push(hole);
+    });
+
+    const backWallGeo = new THREE.ShapeGeometry(backWallShape);
+    // Normalize UV coordinates [0..1] across the back wall so the plaster texture maps cleanly
+    const bwPos = backWallGeo.attributes.position;
+    const bwUvs = [];
+    for (let i = 0; i < bwPos.count; i++) {
+      const vx = bwPos.getX(i);
+      const vy = bwPos.getY(i);
+      bwUvs.push((vx + ROOM.width / 2) / ROOM.width, vy / ROOM.height);
+    }
+    backWallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bwUvs, 2));
+
+    const backWallMesh = new THREE.Mesh(backWallGeo, wallMaterial);
+    backWallMesh.position.z = backWallZ;
+    backWallMesh.receiveShadow = true;
+    roomGroup.add(backWallMesh);
+
+    // Blender joinery is authored in metres at the four walls and two openings.
+    addNightExterior(scene);
+    new THREE.GLTFLoader().load('assets/room/joinery.glb', ({scene: joinery}) => {
+      joinery.name = 'Joinery';
+      joinery.traverse(part => {
+        if (!part.isMesh) return;
+        part.castShadow = part.receiveShadow = true;
+        if (part.material.map) part.material.map.anisotropy = textileFiltering;
+        if (part.material.normalMap) part.material.normalMap.anisotropy = textileFiltering;
+      });
+      roomGroup.add(joinery);
+    });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x9bb0c4, transparent: true, opacity: 0.048, depthWrite: false,
+      roughness: 0.15, metalness: 0.1, reflectivity: 0.7
+    });
+    for (const w of winSpecs) {
+      const lightW = (w.w - .158 - .024) / 2;
+      const lightH = (w.h - .158 - .054) / 2;
+      const glass = new THREE.PlaneGeometry(lightW+.002,lightH+.002);
+      for (const side of [-1,1]) for (const half of [-1,1]) {
+        const pane = new THREE.Mesh(glass,glassMat);
+        pane.position.set(w.cx+side*(lightW+.024)/2, w.cy+half*(lightH+.054)/2, backWallZ-.175);
+        roomGroup.add(pane);
+      }
+    }
+
+    // =========================================================================
+    // 4. ANIMATED SHEER WHITE CURTAIN (Left Window - Subtle Natural Wind)
+    // =========================================================================
+    const interactiveObjects = [];
+
+    const curtainSegX = 56;
+    const curtainSegY = 72;
+    const curtainGeo = new THREE.PlaneGeometry(0.84, 1.95, curtainSegX, curtainSegY);
+
+    // Sculpt the base static state of the curtain to match the billowing inward-left shape of epex_room.png
+    const cPos = curtainGeo.attributes.position;
+    const baseCurtainCoords = new Float32Array(cPos.count * 3);
+    const uvAttr = curtainGeo.attributes.uv;
+
+    for (let i = 0; i < cPos.count; i++) {
+      const u = uvAttr.getX(i); // 0 (left edge) to 1 (right edge)
+      const v = 1.0 - uvAttr.getY(i); // 0 (top pinned rod) to 1 (bottom hem)
+
+      // Top rod runs along the left window transom bar: x from 0.21 to 0.99, y = 3.91, z = -4.83
+      const topY = 3.91;
+      const topZ = backWallZ - 0.08;
+
+      // As v increases (going down the curtain), the curtain sweeps toward the left (-X) and billows into the room (+Z)
+      const windSweepLeft = -0.58 * Math.pow(v, 1.15) * (0.65 + 0.35 * (1.0 - u)) - 0.14 * Math.sin(v * Math.PI);
+      // Width gathers slightly in the middle and fans out into soft folds at the bottom hem
+      const gatherFactor = 1.0 - 0.36 * Math.sin(v * Math.PI * 0.88);
+      const gatheredX = (u - 0.5) * 0.78 * gatherFactor;
+
+      // Deep vertical pleat ridges running along the fabric
+      const pleat1 = Math.sin(u * Math.PI * 7.5 + v * 1.6) * (0.015 + 0.055 * v);
+      const pleat2 = Math.cos(u * Math.PI * 13.0 - v * 2.1) * (0.006 + 0.022 * v);
+
+      const x = 0.60 + gatheredX + windSweepLeft + pleat1 * 0.45;
+      const y = topY - v * 1.88 + Math.sin(u * Math.PI * 5.0) * 0.035 * v;
+      // Billows out past the window frame into the room (+Z relative to backWallZ)
+      const billowOutZ = 0.12 * Math.min(1.0, v * 3.5) + 0.34 * Math.sin(v * Math.PI * 0.82) * (0.45 + 0.55 * (1.0 - u));
+      const z = topZ + billowOutZ + pleat1 + pleat2;
+
+      cPos.setXYZ(i, x, y, z);
+      baseCurtainCoords[i * 3] = x;
+      baseCurtainCoords[i * 3 + 1] = y;
+      baseCurtainCoords[i * 3 + 2] = z;
+    }
+    curtainGeo.computeVertexNormals();
+
+    // Closed state: the sheer hangs straight down across the left window
+    const closedCurtainCoords = new Float32Array(cPos.count * 3);
+    for (let i = 0; i < cPos.count; i++) {
+      const u = uvAttr.getX(i);
+      const v = 1.0 - uvAttr.getY(i);
+      const pleatA = Math.sin(u * Math.PI * 9.0) * (0.018 + 0.012 * v);
+      const pleatB = Math.cos(u * Math.PI * 15.0 + 0.6) * 0.006;
+      closedCurtainCoords[i * 3]     = 0.21 + u * 0.82 + Math.sin(u * Math.PI * 9.0 + 1.2) * 0.006;
+      closedCurtainCoords[i * 3 + 1] = 3.91 - v * 1.86 + Math.sin(u * Math.PI * 9.0 + .3) * .009 * v;
+      closedCurtainCoords[i * 3 + 2] = backWallZ + 0.05 + 0.10 * v + pleatA + pleatB;
+    }
+
+    // Both poses share the actual sewn heading; the closed pose gradually
+    // takes over below it. The open rest array remains the original sculpture.
+    for (let i = 0; i < cPos.count; i++) {
+      const t = THREE.MathUtils.smoothstep(1-uvAttr.getY(i), 0, .18);
+      for (let axis=0; axis<3; axis++) {
+        const j = 3*i+axis;
+        closedCurtainCoords[j] = THREE.MathUtils.lerp(baseCurtainCoords[j],closedCurtainCoords[j],t);
+      }
+      // Below the last pin, blending the open sweep into the closed X coordinate
+      // used to draw a notch before the cloth returned to the sash. Carry just
+      // this edge from its own heading X, fading into the original weave.
+      const edge = THREE.MathUtils.smoothstep(uvAttr.getX(i), .82, 1);
+      const headingX = baseCurtainCoords[3 * (i % (curtainSegX + 1))];
+      closedCurtainCoords[3*i] += edge * (1-t) * (headingX-baseCurtainCoords[3*i]);
+    }
+    const chiffon = new Chiffon(curtainGeo,baseCurtainCoords,closedCurtainCoords,
+      curtainSegX,curtainSegY,winSpecs[0],backWallZ);
+
+    // Interaction state
+    const curtainState = {
+      closeT: 0, closeGoal: 0,           // 0 = billowing open, 1 = drawn closed
+      grabbing: false,
+      grabUV: new THREE.Vector2(),
+      grabStart: new THREE.Vector3(),
+      grabPlane: new THREE.Plane(),
+      grabBias: new THREE.Vector3(),
+      target: new THREE.Vector3()
+    };
+
+    const curtainMesh = new THREE.Mesh(curtainGeo, makeLinen(textileFiltering));
+    curtainMesh.renderOrder = 2;
+    curtainMesh.userData = {
+      title: '반투명 쉬어 커튼 (Sheer White Curtain)',
+      status: '선택적 애니메이션 적용됨 (Subtle Wind Simulation)',
+      desc: '창틀 상단에 고정된 채 창밖의 미세한 바람에 의해 이질감 없이 부드럽게 흩날리는 버텍스 클로스 메쉬입니다.'
+    };
+    scene.add(curtainMesh);
+    interactiveObjects.push(curtainMesh);
+
+    // =========================================================================
+    // The telescope and the mineral stands use the same floor level.
+    const telescope = createTelescope(scene, renderer, camera, interactiveObjects, contactShadowMaterial);
+
+    // Specimens share a floor anchor, so the model, plinth and picking area move together.
+    const specimens = [
+      {id:'kyanite', name:'남정석', title:'남정석 (Kyanite · Al₂SiO₅)', desc:'석영 모암 위에 칼날 모양 청색 결정이 교차하며 자란 표본입니다. 결정 길이 방향과 가로 방향의 경도가 다릅니다.', x:1.85, z:-1.55, height:0.95, radius:0.46, angle:-0.45},
+      {id:'milkyquartz', name:'밀키 쿼츠', title:'밀키 쿼츠 (Milky Quartz · SiO₂)', desc:'미세한 기포와 유체 포유물이 빛을 산란시켜 우윳빛으로 보이는 석영 표본입니다.', x:0.82, z:-1.3, height:0.72, radius:0.50, angle:0.35},
+      {id:'andalusite', name:'홍주석', title:'홍주석 (Andalusite · Al₂SiO₅)', desc:'남정석과 같은 화학식(Al₂SiO₅)을 가진 동질이상 광물입니다. 단면에 탄질물이 십자 모양으로 배열된 변종은 공정석(Chiastolite)으로 불립니다.', x:-0.22, z:-1.1, height:0.72, radius:0.48, angle:0.12},
+      {id:'larimar', name:'라리마', title:'라리마 (Larimar)', desc:'라리마의 표면을 가까이에서 관찰해 보세요.', x:-0.95, z:-2.65, height:0.78, radius:0.50, angle:0.15},
+      {id:'white_labradorite', name:'화이트 래브라도라이트', title:'화이트 래브라도라이트 (White Labradorite)', desc:'시점을 바꾸며 표면의 색과 질감을 관찰해 보세요.', x:0.25, z:-2.95, height:0.80, radius:0.50, angle:-0.15},
+      {id:'dendritic_quartz', name:'덴드리틱 쿼츠', title:'덴드리틱 쿼츠 (Dendritic Quartz)', desc:'여러 방향에서 표본의 무늬를 관찰해 보세요.', x:1.5, z:-3.05, height:0.75, radius:0.50, angle:0.25},
+      {id:'iron_rose', name:'아이언 로즈', title:'아이언 로즈 (Iron Rose · Fe₂O₃)', desc:'장미상 적철석입니다. 여러 방향으로 자란 판상 결정의 가장자리와 은회색 금속광택을 시점을 바꿔 가며 관찰해 보세요.', x:-1.28, z:-1.58, height:0.86, radius:0.49, angle:0.2}
+    ];
+    const layoutKey = 'observation-room:specimens:v1';
+    let savedLayout;
+    try { savedLayout = JSON.parse(localStorage.getItem(layoutKey)); } catch {}
+    const pickMaterial = new THREE.MeshBasicMaterial({visible:false});
+    function setPosition(item, x, z) {
+      const limitX = ROOM.width / 2 - item.radius;
+      const limitZ = ROOM.depth / 2 - item.radius;
+      item.group.position.set(THREE.MathUtils.clamp(x,-limitX,limitX), 0, THREE.MathUtils.clamp(z,-limitZ,limitZ));
+    }
+    for (const item of specimens) {
+      item.group = new THREE.Group();
+      const saved = savedLayout?.[item.id];
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.z)) setPosition(item,saved.x,saved.z);
+      else setPosition(item,item.x,item.z);
+      item.group.rotation.y = item.angle;
+      scene.add(item.group);
+      item.hit = new THREE.Mesh(new THREE.CylinderGeometry(item.radius,item.radius,item.height+0.1,24),pickMaterial);
+      item.hit.position.y = (item.height+0.1)/2;
+      item.hit.userData = {title:item.title, desc:item.desc, status:'광물 표본'};
+      item.group.add(item.hit);
+      interactiveObjects.push(item.hit);
+    }
+    const kyanite = specimens[0];
+    const ironRose = specimens.find(item => item.id === 'iron_rose');
+    const mineralStatus = document.getElementById('mineral-status-text');
+    let loadedCount = 0;
+    const failedSpecimens = [];
+    let missingStand = false;
+    function updateMineralStatus() {
+      mineralStatus.textContent = loadedCount + ' / ' + specimens.length + (failedSpecimens.length ? ' · 로딩 실패: ' + failedSpecimens.join(', ') : ' 로드') + (missingStand ? ' · 좌대 로드 실패' : '');
+    }
+    const loader = new THREE.GLTFLoader();
+    function installStand(item, library, modelHeight) {
+      const source = library?.scene.getObjectByName(item.id);
+      if (!source) {
+        // A failed furniture download should still leave all available stones usable.
+        missingStand = true;
+        addContactShadow(item.group, contactShadowMaterial, item.radius * 2.4);
+        return 0;
+      }
+      const stand = source.clone();
+      const seat = stand.userData;
+      // Respect the legacy placement envelope, including positions saved right
+      // next to a wall. Use the carved outline rather than its bounding box.
+      const vertex = new THREE.Vector3();
+      const positions = stand.geometry.attributes.position;
+      const up = new THREE.Vector3(0,1,0);
+      let extent = 0;
+      for (let i=0; i<positions.count; i++) {
+        vertex.fromBufferAttribute(positions,i).applyAxisAngle(up,item.angle);
+        extent = Math.max(extent,Math.abs(vertex.x),Math.abs(vertex.z));
+      }
+      const widthScale = Math.min(modelHeight,item.radius/extent);
+      stand.scale.set(widthScale,modelHeight,widthScale);
+      stand.castShadow = stand.receiveShadow = true;
+      stand.material.map.anisotropy = textileFiltering;
+      stand.material.normalMap.anisotropy = textileFiltering;
+      Object.assign(stand.userData,item.hit.userData);
+      item.stand = stand;
+      item.group.add(stand);
+      interactiveObjects.push(stand);
+      addContactShadow(item.group,contactShadowMaterial,seat.shadowWidth*widthScale*1.36,
+        seat.shadowX*widthScale,seat.shadowZ*widthScale,seat.shadowDepth*widthScale*1.36);
+      return seat.seatHeight * modelHeight;
+    }
+
+    // Reflection cards affect only the material that opts in.
+    function studioReflections(background=0x303640) {
+      const studio = new THREE.Scene();
+      studio.background = new THREE.Color(background);
+      const card = new THREE.PlaneGeometry();
+      const paint = new THREE.MeshBasicMaterial({side:THREE.DoubleSide});
+      for (const {direction:[x,y,z], width:w, height:h} of reflectionPanels) {
+        const panel = new THREE.Mesh(card,paint);
+        panel.position.set(x,y,z);
+        panel.scale.set(w,h,1);
+        panel.lookAt(0,0,0);
+        studio.add(panel);
+      }
+      const generator = new THREE.PMREMGenerator(renderer);
+      const env = generator.fromScene(studio).texture;
+      generator.dispose();
+      card.dispose();
+      paint.dispose();
+      return env;
+    }
+
+    async function loadSpecimen(item, standLibrary) {
+      try {
+        const [gltf, library] = await Promise.all([loader.loadAsync('models/'+item.id+'.glb'),standLibrary]);
+        const model = gltf.scene;
+        const reflections = item === ironRose ? studioReflections() : null;
+        model.traverse(o => {
+          if (!o.isMesh) return;
+          o.castShadow = o.receiveShadow = true;
+          if (o.material.map) o.material.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          if (reflections && o.material.metalnessMap) {
+            o.material.envMap = reflections;
+            o.material.envMapIntensity = 1.9;
+          }
+          if (item === kyanite) Object.assign(o.material,{roughness:0.6,envMapIntensity:0.6,metalness:0});
+        });
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        let scale = item.height/size.y;
+        if (['larimar','white_labradorite','dendritic_quartz'].includes(item.id)) {
+          scale = Math.min(scale, item.radius*2 / Math.max(size.x,size.z));
+        }
+        const mount = new THREE.Group();
+        mount.add(model);
+        mount.scale.setScalar(scale);
+        box.setFromObject(mount);
+        const center = box.getCenter(new THREE.Vector3());
+        const modelHeight = size.y * scale;
+        const seatY = installStand(item, library, modelHeight);
+        mount.name = 'Mounted specimen';
+        mount.position.set(-center.x,seatY-box.min.y,-center.z);
+        const pickHeight = modelHeight + seatY + .025;
+        item.hit.scale.y = pickHeight / (item.height + .1);
+        item.hit.position.y = pickHeight / 2;
+        item.group.add(mount);
+        loadedCount++;
+        updateMineralStatus();
+      } catch (error) {
+        console.error(item.id,error);
+        failedSpecimens.push(item.name);
+        updateMineralStatus();
+      }
+    }
+
+    // 6. CINEMATIC STUDIO LIGHTING (Matching Reference Atmosphere)
+    // =========================================================================
+    const ambientLight = new THREE.AmbientLight(0xd9dfd2, 0.56);
+    scene.add(ambientLight);
+
+    const hemiLight = new THREE.HemisphereLight(0xe4e8dc, 0x2b3036, 0.5);
+    hemiLight.position.set(0, ROOM.height, 0);
+    scene.add(hemiLight);
+
+    // One shadow direction for the room, all seven stands and the instrument.
+    const mainLight = new THREE.DirectionalLight(0xfff7e8, 1.09);
+    mainLight.position.set(...reflectionPanels[0].direction).multiplyScalar(2);
+    mainLight.castShadow = true;
+    mainLight.shadow.mapSize.width = 2048;
+    mainLight.shadow.mapSize.height = 2048;
+    mainLight.shadow.camera.near = 0.5;
+    mainLight.shadow.camera.far = 16;
+    mainLight.shadow.camera.left = -5.5;
+    mainLight.shadow.camera.right = 5.5;
+    mainLight.shadow.camera.top = 5.5;
+    mainLight.shadow.camera.bottom = -5.5;
+    mainLight.shadow.bias = -0.00025;
+    mainLight.shadow.normalBias = 0.003;
+    scene.add(mainLight);
+
+    // Broad overlapping fills avoid isolated pools at the two ends of the row.
+    const roomFillLight = new THREE.PointLight(0xfff2dd, 0.34, 11);
+    roomFillLight.position.set(2.3, 3.3, 1.5);
+    const leftFillLight = new THREE.PointLight(0xffe7c2, 0.34, 11);
+    leftFillLight.position.set(-2.3, 3.3, 1.5);
+    scene.add(roomFillLight, leftFillLight);
+
+    // Subtle Cool Moonlight coming from the left window behind the sheer curtain
+    const windowBreezeLight = new THREE.SpotLight(0xc7d8f0, 0.48, 7, Math.PI / 3, 0.7);
+    windowBreezeLight.position.set(0.62, 3.6, backWallZ - 0.3);
+    windowBreezeLight.target.position.set(0.1, 2.1, -1.5);
+    scene.add(windowBreezeLight);
+    scene.add(windowBreezeLight.target);
+
+    // =========================================================================
+    // 7. FULL 6-DoF NAVIGATION CONTROLLER (OrbitControls + WASD/Arrows/QE)
+    // =========================================================================
+    const PRESETS = {
+      default: {
+        pos: new THREE.Vector3(0.0, 1.82, 4.18),
+        target: new THREE.Vector3(-0.31, 0.93, -2.5)
+      },
+      telescope: {pos:new THREE.Vector3(), target:new THREE.Vector3()},
+      screw: {pos:new THREE.Vector3(), target:new THREE.Vector3()},
+      curtain: {
+        pos: new THREE.Vector3(0.32, 3.05, -1.35),
+        target: new THREE.Vector3(0.55, 3.12, -4.75)
+      },
+      wide: {
+        pos: new THREE.Vector3(2.85, 2.55, 3.85),
+        target: new THREE.Vector3(-0.55, 1.55, -1.85)
+      },
+      rose: {pos:new THREE.Vector3(), target:new THREE.Vector3()},
+      mineral: {
+        pos: new THREE.Vector3(1.85 + 0.5, 1.05, -1.55 + 1.55),
+        target: new THREE.Vector3(1.85, 0.5, -1.55)
+      }
+    };
+
+    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.enablePan = true;
+    controls.panSpeed = 0.85;
+    controls.rotateSpeed = 0.65;
+    controls.zoomSpeed = 0.9;
+    controls.minDistance = 0.35;
+    controls.maxDistance = 11.5;
+
+    let framing = 'default';
+    telescope.view(framing, PRESETS.default);
+    // Initialize at Default Reference View
+    camera.position.copy(PRESETS.default.pos);
+    controls.target.copy(PRESETS.default.target);
+    controls.update();
+
+    // Smooth camera preset transition state
+    const presetTransition = {
+      active: false,
+      goalPos: new THREE.Vector3(),
+      goalTarget: new THREE.Vector3()
+    };
+
+    function setCameraFromPreset(presetKey, instant = false) {
+      const p = PRESETS[presetKey];
+      if (!p) return;
+      framing = presetKey;
+      telescope.view(presetKey, p);
+      if (presetKey === 'rose') {
+        const {x,z} = ironRose.group.position;
+        p.target.set(x,.48,z);
+        const distance = Math.min(3,1.81 / Math.min(1,camera.aspect));
+        p.pos.set(x+.18*distance,.79,z+(z+distance>ROOM.depth/2-.25 ? -distance : distance));
+        clampToRoom(p.pos);
+      }
+      if (presetKey === 'mineral') {
+        const {x,z} = kyanite.group.position;
+        p.target.set(x,0.5,z);
+        p.pos.set(x + (x > 0 ? -0.5 : 0.5),1.05,z + (z > 0 ? -1.55 : 1.55));
+        clampToRoom(p.pos);
+      }
+
+      if (instant) {
+        presetTransition.active = false;
+        camera.position.copy(p.pos);
+        controls.target.copy(p.target);
+        controls.update();
+      } else {
+        presetTransition.active = true;
+        presetTransition.goalPos.copy(p.pos);
+        presetTransition.goalTarget.copy(p.target);
+      }
+
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.preset === (presetKey === "screw" ? "telescope" : presetKey));
+      });
+    }
+
+    // Cancel automatic preset glide when user manually interacts
+    controls.addEventListener('start', () => {
+      framing = null;
+      presetTransition.active = false;
+    });
+
+    // Clamp position safely inside the room walls
+    function clampToRoom(v) {
+      const margin = 0.52;
+      v.x = Math.max(-ROOM.width / 2 + margin, Math.min(ROOM.width / 2 - margin, v.x));
+      v.y = Math.max(0.42, Math.min(ROOM.height - 0.52, v.y));
+      v.z = Math.max(-ROOM.depth / 2 + margin, Math.min(ROOM.depth / 2 - margin, v.z));
+    }
+
+    // Track pointer state for hover tooltip suppression during drag
+    let isPointerDragging = false;
+    renderer.domElement.addEventListener('pointerdown', () => {
+      isPointerDragging = true;
+    });
+    window.addEventListener('pointerup', () => {
+      isPointerDragging = false;
+    });
+    window.addEventListener('pointermove', e => {
+      updateHoverTooltip(e);
+    });
+
+    // Click (without dragging) on the specimen to glide to its close-up preset
+    let downAt = null;
+    renderer.domElement.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY }; });
+    renderer.domElement.addEventListener('pointerup', e => {
+      if (!downAt || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 5) return;
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(interactiveObjects,false)[0]?.object;
+      if (hit?.userData.telescope && !edit.checked) setCameraFromPreset('telescope');
+      if (hit === kyanite.hit) setCameraFromPreset('mineral', false);
+      if (hit === ironRose.hit) setCameraFromPreset('rose', false);
+    });
+
+    // Keyboard WASD + Arrow Keys + Q/E 6-DoF Free Walk
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      if (e.target.closest?.('input, select, button')) return;
+      keys[e.code] = true;
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        framing = null;
+        presetTransition.active = false;
+      }
+    });
+    window.addEventListener('keyup', e => {
+      keys[e.code] = false;
+    });
+
+    function processKeyboardMovement(dt) {
+      const moveSpeed = 3.0 * dt;
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      forward.y = 0;
+      if (forward.lengthSq() > 0.0001) forward.normalize();
+
+      const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+      const delta = new THREE.Vector3();
+
+      if (keys['KeyW'] || keys['ArrowUp']) delta.addScaledVector(forward, moveSpeed);
+      if (keys['KeyS'] || keys['ArrowDown']) delta.addScaledVector(forward, -moveSpeed);
+      if (keys['KeyD'] || keys['ArrowRight']) delta.addScaledVector(right, moveSpeed);
+      if (keys['KeyA'] || keys['ArrowLeft']) delta.addScaledVector(right, -moveSpeed);
+      if (keys['KeyE'] || keys['Space']) delta.y += moveSpeed * 0.75;
+      if (keys['KeyQ'] || keys['ShiftLeft']) delta.y -= moveSpeed * 0.75;
+
+      if (delta.lengthSq() > 0) {
+        const prevCamPos = camera.position.clone();
+        camera.position.add(delta);
+        clampToRoom(camera.position);
+        const actualDelta = new THREE.Vector3().subVectors(camera.position, prevCamPos);
+        controls.target.add(actualDelta);
+      } else {
+        clampToRoom(camera.position);
+      }
+    }
+
+    // Panel minimise / maximise (remembered per viewer when storage is available)
+    function setPanelCollapsed(panel, btn, collapsed) {
+      panel.classList.toggle('collapsed', collapsed);
+      btn.textContent = collapsed ? '+' : '–';
+      btn.setAttribute('aria-expanded', String(!collapsed));
+    }
+    document.querySelectorAll('.panel-toggle').forEach(btn => {
+      const panel = document.getElementById(btn.dataset.target);
+      let saved = null;
+      try { saved = localStorage.getItem('panel:' + btn.dataset.target); } catch (e) {}
+      // default: minimised, so the room is visible first
+      setPanelCollapsed(panel, btn, saved === null ? true : saved === '1');
+      btn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        const next = !panel.classList.contains('collapsed');
+        setPanelCollapsed(panel, btn, next);
+        try { localStorage.setItem('panel:' + btn.dataset.target, next ? '1' : '0'); } catch (e) {}
+      });
+    });
+
+    // Preset Buttons Binding
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        setCameraFromPreset(btn.dataset.preset, false);
+      });
+    });
+
+    // Curtain Wind Slider Binding
+    let windMultiplier = 1.0;
+    const windSlider = document.getElementById('wind-slider');
+    const windValueLabel = document.getElementById('wind-value-label');
+    const curtainStatusText = document.getElementById('curtain-status-text');
+
+    windSlider.addEventListener('input', e => {
+      windMultiplier = parseFloat(e.target.value);
+      if (windMultiplier === 0) {
+        windValueLabel.textContent = '0.00x (정지)';
+        curtainStatusText.innerHTML = '<span class="inline-block w-1.5 h-1.5 rounded-full bg-sky-400"></span>정지 상태 (0.00x)';
+      } else if (Math.abs(windMultiplier - 1.0) < 0.03) {
+        windValueLabel.textContent = '1.00x (기본)';
+        curtainStatusText.innerHTML = '<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping"></span>미세 풍속 활성 (1.00x)';
+      } else if (windMultiplier < 1.2) {
+        windValueLabel.textContent = `${windMultiplier.toFixed(2)}x (약하게)`;
+        curtainStatusText.innerHTML = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping"></span>미세 풍속 활성 (${windMultiplier.toFixed(2)}x)`;
+      } else {
+        windValueLabel.textContent = `${windMultiplier.toFixed(2)}x (강함)`;
+        curtainStatusText.innerHTML = `<span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>풍속 활성 (${windMultiplier.toFixed(2)}x)`;
+      }
+    });
+
+    // =========================================================================
+    // 8. RAYCASTER HOVER TOOLTIP (Verify Static vs Animated Asset State)
+    // =========================================================================
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const tooltipEl = document.getElementById('object-tooltip');
+    const tooltipTitle = document.getElementById('tooltip-title');
+    const tooltipSubtitle = document.getElementById('tooltip-subtitle');
+    const tooltipDesc = document.getElementById('tooltip-desc');
+
+    const edit = document.getElementById('edit-minerals');
+    const select = document.getElementById('specimen-select');
+    const axes = {x:document.getElementById('move-x'),z:document.getElementById('move-z')};
+    telescope.bind(setCameraFromPreset, presetTransition, controls, edit, () => {
+      const toggle = document.querySelector('[data-target="preset-panel"]');
+      if (toggle.getAttribute('aria-expanded') === 'true') toggle.click();
+    });
+    let selected = kyanite;
+    let drag = null;
+    for (const specimen of specimens) select.add(new Option(specimen.name,specimen.id));
+    function syncPlacement() {
+      select.value = selected.id;
+      for (const [axis, slider] of Object.entries(axes)) {
+        const extent = (axis === 'x' ? ROOM.width : ROOM.depth)/2 - selected.radius;
+        slider.min = -extent;
+        slider.max = extent;
+        slider.value = selected.group.position[axis];
+      }
+    }
+    function saveLayout() {
+      const positions = Object.fromEntries(specimens.map(({id,group:{position:{x,z}}}) => [id,{x,z}]));
+      try { localStorage.setItem(layoutKey, JSON.stringify(positions)); }
+      catch { document.getElementById('layout-note').textContent = '현재 브라우저에서는 위치를 저장할 수 없습니다.'; }
+    }
+    function moveSelected(x,z) {
+      setPosition(selected,x,z);
+      syncPlacement();
+    }
+    edit.onchange = () => {
+      document.getElementById('placement-controls').hidden = !edit.checked;
+      syncPlacement();
+    };
+    select.onchange = () => {
+      selected = specimens.find(s => s.id === select.value);
+      syncPlacement();
+    };
+    for (const slider of Object.values(axes)) {
+      slider.oninput = () => moveSelected(Number(axes.x.value), Number(axes.z.value));
+      slider.onchange = saveLayout;
+    }
+    const canvas = renderer.domElement;
+    function aim(e) {
+      pointerToNDC(e);
+      raycaster.setFromCamera(pointer,camera);
+    }
+    canvas.addEventListener('pointerdown', e => {
+      if (!edit.checked || e.button !== 0) return;
+      if (drag) { e.stopImmediatePropagation(); return; }
+      aim(e);
+      const hit = raycaster.intersectObjects(interactiveObjects,false)[0];
+      const item = hit && specimens.find(s => s.hit === hit.object || s.stand === hit.object);
+      if (!item) return;
+      e.stopImmediatePropagation();
+      selected = item;
+      syncPlacement();
+      presetTransition.active = false;
+      const plane = new THREE.Plane(new THREE.Vector3(0,1,0),-hit.point.y);
+      drag = {id:e.pointerId,plane,offset:item.group.position.clone().sub(hit.point)};
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+    }, true);
+    canvas.addEventListener('pointermove', e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      e.stopImmediatePropagation();
+      aim(e);
+      const point = raycaster.ray.intersectPlane(drag.plane,new THREE.Vector3());
+      if (point) moveSelected(point.x + drag.offset.x,point.z + drag.offset.z);
+    }, true);
+    function finishMove(e) {
+      if (!drag || drag.id !== e.pointerId) return;
+      e.stopImmediatePropagation();
+      drag = null;
+      canvas.style.cursor = '';
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      saveLayout();
+    }
+    for (const event of ['pointerup','pointercancel','lostpointercapture']) canvas.addEventListener(event,finishMove,true);
+
+    function updateHoverTooltip(e) {
+      if (isPointerDragging || drag || telescope.dragging) {
+        tooltipEl.style.opacity = '0';
+        return;
+      }
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(interactiveObjects, false);
+
+      if (hits.length > 0 && hits[0].object.userData && hits[0].object.userData.title) {
+        const info = hits[0].object.userData;
+        tooltipTitle.textContent = info.title;
+        tooltipSubtitle.textContent = info.status;
+        tooltipDesc.textContent = info.desc;
+        tooltipEl.style.opacity = '1';
+        renderer.domElement.style.cursor = info.screw ? 'ns-resize' : (info.telescope || [kyanite.hit,ironRose.hit].includes(hits[0].object)) ? 'pointer' : '';
+      } else {
+        tooltipEl.style.opacity = '0';
+        renderer.domElement.style.cursor = '';
+      }
+    }
+
+    // =========================================================================
+    // 8.5 CURTAIN INTERACTION (long-press drag + proximity key to draw/open)
+    // =========================================================================
+    const curtainKeyEl = document.getElementById('curtain-key');
+    const curtainKeyLabel = document.getElementById('curtain-key-label');
+    const curtainCenter = new THREE.Vector3(0.6, 2.95, backWallZ + 0.15);
+    const NEAR_CURTAIN = 3.8;
+    let hoverCurtain = false;
+    let lastPointer = { x: 0, y: 0 };
+    let holdTimer = null;
+
+    function pointerToNDC(e) {
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    }
+    function hitCurtain(e) {
+      pointerToNDC(e);
+      raycaster.setFromCamera(pointer, camera);
+      const h = raycaster.intersectObject(curtainMesh, false);
+      return h.length ? h[0] : null;
+    }
+    function toggleCurtain() {
+      curtainState.closeGoal = curtainState.closeGoal > 0.5 ? 0 : 1;
+      curtainKeyLabel.textContent = curtainState.closeGoal > 0.5 ? '커튼 걷기' : '커튼 치기';
+    }
+
+    renderer.domElement.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const hit = hitCurtain(e);
+      if (!hit) return;
+      controls.enabled = false;            // hold on the fabric never orbits the camera
+      presetTransition.active = false;
+      const startHit = hit;
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        const st = curtainState;
+        st.grabbing = true;
+        st.grabUV.set(startHit.uv.x, 1.0 - startHit.uv.y);
+        st.grabStart.copy(startHit.point);
+        chiffon.displacement(st.grabUV.x, st.grabUV.y, st.grabBias);
+        const n = new THREE.Vector3();
+        camera.getWorldDirection(n);
+        st.grabPlane.setFromNormalAndCoplanarPoint(n.negate(), startHit.point);
+        st.target.set(0,0,0);
+        renderer.domElement.style.cursor = 'grabbing';
+      }, 220);
+    });
+
+    const planeHit = new THREE.Vector3();
+    window.addEventListener('pointermove', e => {
+      lastPointer = { x: e.clientX, y: e.clientY };
+      const st = curtainState;
+      if (st.grabbing) {
+        pointerToNDC(e);
+        raycaster.setFromCamera(pointer, camera);
+        if (raycaster.ray.intersectPlane(st.grabPlane, planeHit)) {
+          st.target.copy(planeHit).sub(st.grabStart);
+          st.target.clampLength(0, 0.34);
+          // keep fabric in front of the wall
+          st.target.z = Math.max(st.target.z, -0.05);
+        }
+      }
+    });
+
+    function releaseCurtain() {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (curtainState.grabbing) {
+        curtainState.grabbing = false;
+        renderer.domElement.style.cursor = '';
+      }
+      controls.enabled = true;
+    }
+    window.addEventListener('pointerup', releaseCurtain);
+    window.addEventListener('pointercancel', releaseCurtain);
+
+    window.addEventListener('keydown', e => {
+      if (e.code === 'KeyF' && curtainKeyEl.classList.contains('show')) toggleCurtain();
+    });
+    curtainKeyEl.addEventListener('click', e => { e.stopPropagation(); toggleCurtain(); });
+
+    const touchPointer = window.matchMedia('(pointer: coarse)');
+    function updateCurtainKeyPrompt() {
+      if (isPointerDragging || curtainState.grabbing) { curtainKeyEl.classList.remove('show'); return; }
+      const near = camera.position.distanceTo(curtainCenter) < NEAR_CURTAIN;
+      if (touchPointer.matches) {
+        curtainKeyEl.classList.toggle('show', near);
+        return;
+      }
+      let over = false;
+      if (near) {
+        pointer.x = (lastPointer.x / window.innerWidth) * 2 - 1;
+        pointer.y = -(lastPointer.y / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        over = raycaster.intersectObject(curtainMesh, false).length > 0;
+      }
+      // keep the prompt up while the pointer travels onto it
+      if (over) hoverCurtain = true;
+      else if (!curtainKeyEl.matches(':hover')) hoverCurtain = false;
+      if (near && hoverCurtain) {
+        if (over) {
+          curtainKeyEl.style.left = lastPointer.x + 'px';
+          curtainKeyEl.style.top = lastPointer.y + 'px';
+        }
+        curtainKeyEl.classList.add('show');
+      } else {
+        curtainKeyEl.classList.remove('show');
+      }
+    }
+
+    // =========================================================================
+    // 9. ANIMATION LOOP
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(clock.getDelta(), 0.1);
+
+      // 1. Update Smooth Preset Transition or 6-DoF Movement
+      if (presetTransition.active) {
+        const lerpFactor = 1.0 - Math.exp(-6.5 * dt);
+        camera.position.lerp(presetTransition.goalPos, lerpFactor);
+        controls.target.lerp(presetTransition.goalTarget, lerpFactor);
+        if (
+          camera.position.distanceToSquared(presetTransition.goalPos) < 0.0004 &&
+          controls.target.distanceToSquared(presetTransition.goalTarget) < 0.0004
+        ) {
+          presetTransition.active = false;
+        }
+      } else {
+        processKeyboardMovement(dt);
+      }
+
+      controls.update();
+
+      telescope.update(dt);
+      chiffon.update(dt, windMultiplier, curtainState);
+      updateCurtainKeyPrompt();
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      const scopeOpen = !document.getElementById('scope-panel').hidden;
+      if (framing === 'default' || (scopeOpen && ['telescope','screw'].includes(framing))) {
+        setCameraFromPreset(framing, true);
+      } else {
+        camera.updateProjectionMatrix();
+      }
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    window.onload = function () {
+      animate();
+      const standLibrary = loader.loadAsync('assets/room/suiseki.glb').catch(error => {
+        console.error('suiseki.glb', error);
+        return null;
+      });
+      specimens.forEach(item => loadSpecimen(item, standLibrary));
+    };
+  </script>
+</body>
+</html>
